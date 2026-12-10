@@ -30,12 +30,13 @@ from .events import EventHub
 from .llm import translate_transcript
 from .resources import ResourceManager
 from .settings import LLMProviderConfig, SettingsStore
-from .video_download import download_audio, download_video
-from .whisper_resegment import parse_srt_transcript, parse_srt_translation
+from .video_download import download_audio, download_subtitles, download_video
+from .whisper_resegment import build_downloaded_subtitle_pair, parse_srt_transcript, parse_srt_translation
 from .workflows import build_node_types, validate_workflow_document
 
 _DEFAULT_DOWNLOAD_VIDEO = download_video
 _DEFAULT_DOWNLOAD_AUDIO = download_audio
+_DEFAULT_DOWNLOAD_SUBTITLES = download_subtitles
 
 
 def _sha256_path(path: Path) -> str:
@@ -1263,10 +1264,104 @@ class TaskRunner:
             if title:
                 cur_task = self.db.get_task(task_id)
                 cur_name = str(cur_task.get("sourceName") or "").strip()
-                if not cur_name or cur_name.startswith(("http://", "https://")):
+                doc_title = str(graph.get("title") or "").strip()
+                if not cur_name or cur_name == doc_title or cur_name.startswith(("http://", "https://")):
                     self.db.update_task(task_id, source_name=title)
             outputs = self._register_node_artifacts(task_id, node_id, artifacts_to_register, port_schemas=port_schemas)
             outputs["metadata"] = meta
+            return outputs
+
+        if ntype == "youdub.downloadSubtitles":
+            url = str((runtime_inputs.get(node_id) or {}).get("url") or "")
+            proxy_port = int(cfg.get("proxyPort") or 0)
+            source_lang = str(cfg.get("sourceLanguage") or "en").strip() or "en"
+            target_lang = str(cfg.get("targetLanguage") or "none").strip()
+            if target_lang.lower() == "none":
+                target_lang = ""
+            include_auto = bool(cfg.get("includeAutoSubtitles", False))
+            self.append_log(task_id, f"[{node_id}] Downloading subtitles ({source_lang}{f' + {target_lang}' if target_lang else ''}): {url}")
+            raw_host = (
+                urllib.parse.urlparse(url if "://" in url else f"https://{url}").hostname or ""
+            ).lower()
+            is_youtube = (
+                raw_host in {"youtu.be", "youtube.com", "youtube-nocookie.com"}
+                or raw_host.endswith((".youtube.com", ".youtube-nocookie.com"))
+                or ("://" not in url and "." not in url and "/" not in url and len(url.strip()) == 11)
+            )
+            cookies_text = (
+                self.settings.secrets.get(self.settings.YOUTUBE_COOKIES_SECRET_KEY)
+                if is_youtube
+                else None
+            )
+            cookie_path: Path | None = None
+            if cookies_text:
+                work_dir.mkdir(parents=True, exist_ok=True)
+                cookie_path = work_dir / ".cookies.txt"
+                cookie_path.write_text(cookies_text.rstrip("\n") + "\n", encoding="utf-8")
+                os.chmod(cookie_path, 0o600)
+            try:
+                if download_subtitles is not _DEFAULT_DOWNLOAD_SUBTITLES:
+                    dl_subs = await asyncio.to_thread(
+                        download_subtitles,
+                        url,
+                        work_dir,
+                        source_language=source_lang,
+                        target_language=target_lang,
+                        include_auto=include_auto,
+                        proxy_port=proxy_port,
+                        proxy_url=self.settings.config.proxy_url,
+                        cookiefile=str(cookie_path) if cookie_path else None,
+                        check_cancel=lambda: self._check_not_cancelled(task_id),
+                        progress=lambda ratio, msg: self._update_step_progress(task_id, node_id, ratio, msg),
+                    )
+                    source_cues = dl_subs["sourceCues"]
+                    target_cues = dl_subs.get("targetCues")
+                    meta = dl_subs.get("metadata") or {}
+                    artifacts_to_register: dict[str, str] = {"sourceSubtitles": dl_subs["sourceSrtPath"]}
+                    if dl_subs.get("translatedSrtPath"):
+                        artifacts_to_register["translatedSubtitles"] = dl_subs["translatedSrtPath"]
+                else:
+                    dl_spec: dict[str, Any] = {
+                        "operation": operation,
+                        "workDir": str(work_dir),
+                        "config": cfg,
+                        "provider": provider,
+                        "inputFiles": {},
+                        "url": url,
+                        "proxyUrl": self.settings.config.proxy_url,
+                        "cookiefile": str(cookie_path) if cookie_path else None,
+                    }
+                    dl_result = await self._run_stage_subprocess(task_id, node_id, dl_spec)
+                    dl_outputs = dl_result.get("outputs") or {}
+                    dl_artifacts = dl_result.get("artifacts") or {}
+                    source_cues = dl_outputs.get("sourceCues") or []
+                    target_cues = dl_outputs.get("targetCues")
+                    meta = dl_outputs.get("metadata") or {}
+                    artifacts_to_register = {
+                        k: str(Path(v).resolve())
+                        for k, v in dl_artifacts.items()
+                        if k in {"sourceSubtitles", "translatedSubtitles"} and v
+                    }
+            finally:
+                if cookie_path is not None:
+                    cookie_path.unlink(missing_ok=True)
+            transcript, translation = build_downloaded_subtitle_pair(
+                source_cues,
+                target_cues,
+                source_language=source_lang,
+                target_language=target_lang,
+            )
+            title = str(meta.get("title") or "").strip()
+            if title:
+                cur_task = self.db.get_task(task_id)
+                cur_name = str(cur_task.get("sourceName") or "").strip()
+                doc_title = str(graph.get("title") or "").strip()
+                if not cur_name or cur_name == doc_title or cur_name.startswith(("http://", "https://")):
+                    self.db.update_task(task_id, source_name=title)
+            outputs = self._register_node_artifacts(task_id, node_id, artifacts_to_register, port_schemas=port_schemas)
+            outputs["transcript"] = transcript
+            if translation is not None:
+                outputs["translation"] = translation
             return outputs
 
         if ntype == "youdub.importSubtitles":

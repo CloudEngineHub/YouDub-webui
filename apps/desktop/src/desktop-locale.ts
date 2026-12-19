@@ -25,7 +25,11 @@ export interface DesktopMessages {
   exitApplicationButton: string
 
   quitActiveTasksMessage: string
+  quitUnknownTasksMessage: string
   quitActiveTasksDetail: string
+  quitUnsavedMessage: string
+  quitUnsavedDetail: string
+  discardChangesButton: string
   quitButton: string
   cancelButton: string
 }
@@ -55,8 +59,12 @@ const MESSAGES: Record<DesktopLocaleId, DesktopMessages> = {
     updateCloseButton: '关闭',
     exitApplicationButton: '退出应用',
 
+    quitUnknownTasksMessage: '无法确认是否有任务正在运行',
     quitActiveTasksMessage: '仍有任务正在运行或排队中',
     quitActiveTasksDetail: '现在退出 YouDub 将中断正在进行的任务。',
+    quitUnsavedMessage: '仍有未保存的更改',
+    quitUnsavedDetail: '现在离开或退出将丢失未保存的工作流或审校编辑。',
+    discardChangesButton: '放弃更改并继续',
     quitButton: '仍然退出',
     cancelButton: '取消',
   },
@@ -84,8 +92,12 @@ const MESSAGES: Record<DesktopLocaleId, DesktopMessages> = {
     updateCloseButton: 'Close',
     exitApplicationButton: 'Quit YouDub',
 
+    quitUnknownTasksMessage: 'Could not verify whether tasks are running',
     quitActiveTasksMessage: 'Tasks are still running or queued',
     quitActiveTasksDetail: 'Quitting YouDub now will interrupt active tasks.',
+    quitUnsavedMessage: 'You have unsaved changes',
+    quitUnsavedDetail: 'Leaving or quitting now will discard unsaved workflow or review edits.',
+    discardChangesButton: 'Discard Changes',
     quitButton: 'Quit',
     cancelButton: 'Cancel',
   },
@@ -113,8 +125,12 @@ const MESSAGES: Record<DesktopLocaleId, DesktopMessages> = {
     updateCloseButton: '閉じる',
     exitApplicationButton: 'YouDub を終了',
 
+    quitUnknownTasksMessage: 'タスクの実行状況を確認できません',
     quitActiveTasksMessage: '実行中または待機中のタスクがあります',
     quitActiveTasksDetail: '今すぐ YouDub を終了すると、進行中のタスクが中断されます。',
+    quitUnsavedMessage: '保存されていない変更があります',
+    quitUnsavedDetail: 'このまま移動または終了すると、保存されていないワークフローやレビューの編集内容が失われます。',
+    discardChangesButton: '変更を破棄して続行',
     quitButton: '終了',
     cancelButton: 'キャンセル',
   },
